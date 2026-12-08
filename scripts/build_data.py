@@ -56,6 +56,14 @@ def addr_of(text):
     return text.strip().lower().split('0x')[-1].lstrip('0') or '0'
 
 
+def is_100(text):
+    """a status line's percentage column: '100.0%', '100%' and '100.00%' all count"""
+    try:
+        return float(text.strip().rstrip('%')) >= 100
+    except ValueError:
+        return False
+
+
 def code_in(repo, ref):
     """address -> (file, line) of each function's annotation under src/ at ref"""
     r = subprocess.run(['git', '-C', repo, 'grep', '-n', '-I', '-E', ANNOTATION, ref, '--', 'src'],
@@ -126,7 +134,7 @@ def main():
     main100 = set()
     for line in git(a.openshc, 'show', a.ref + ':' + STATUS).splitlines():
         cols = line.split('|')
-        if len(cols) >= 2 and cols[1].strip() == '100.0%':
+        if len(cols) >= 2 and is_100(cols[1]):
             main100.add(addr_of(cols[0]))
 
     # main's history: the 100% count after each day, counting only the functions the rollup lists (as the totals do)
@@ -141,7 +149,7 @@ def main():
         if line[:3] in ('+++', '---') or line[:1] not in '+-':
             continue
         cols = line[1:].split('|')
-        if len(cols) < 2 or cols[1].strip() != '100.0%' or addr_of(cols[0]) not in known:
+        if len(cols) < 2 or not is_100(cols[1]) or addr_of(cols[0]) not in known:
             continue
         if line[0] == '+':
             count += 1
@@ -158,7 +166,10 @@ def main():
     for r in rollup:
         addr = addr_of(r['address'])
         pct = float(r['best_pct'] or 0)
-        state = ('on_main' if addr in main100 else 'branch_100' if pct >= 100 else
+        # the rollup's own "100% on main" counts as on main too: a status line it reads differently, or a rollup
+        # published a moment before the main we cloned, must never show as "100% on main, waiting to land"
+        on_main = addr in main100 or (pct >= 100 and r['best_source'] == 'main')
+        state = ('on_main' if on_main else 'branch_100' if pct >= 100 else
                  'in_progress' if pct > 0 else 'not_started')
         key = area_of(r['expected_cpp'])
         fn_rows.append((int(addr, 16), key, namespace_of(r['expected_cpp']),
